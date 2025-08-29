@@ -194,4 +194,9 @@
     }
     return num / Math.sqrt((den1 * den2) + 1e-12);
   }
+  if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js')
+    .then(reg => console.log('✅ Service Worker geregistreerd:', reg))
+    .catch(err => console.error('❌ Service Worker fout:', err));
+}
 })();
