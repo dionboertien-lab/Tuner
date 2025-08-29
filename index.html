@@ -1,19 +1,26 @@
 <!DOCTYPE html>
 <html lang="nl">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Gitaar Tuner</title>
-    <link rel="stylesheet" href="style.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gitaar Tuner</title>
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-    <main>
-        <h1>🎸 Gitaar Tuner</h1>
-        <button id="startBtn">🎤 Start Tuner</button>
-        <div id="noteDisplay">-</div>
-        <div id="frequencyDisplay">0 Hz</div>
-        <div id="tuningIndicator"></div>
-    </main>
-    <script src="script.js"></script>
+  <h1>🎸 Gitaar Tuner</h1>
+
+  <div class="meter">
+    <div class="needle"></div>
+    <div class="center-dot"></div>
+  </div>
+
+  <div class="note-display">
+    <span id="note">--</span>
+    <span id="cents">0</span> cents
+  </div>
+
+  <button id="startBtn">🎤 Start Tuner</button>
+
+  <script src="script.js"></script>
 </body>
 </html>
