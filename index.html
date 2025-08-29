@@ -4,23 +4,30 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Gitaar Tuner</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=2" />
 </head>
 <body>
   <h1>🎸 Gitaar Tuner</h1>
 
-  <div class="meter">
-    <div class="needle"></div>
+  <div class="meter" id="meter">
+    <div class="needle" id="needle"></div>
     <div class="center-dot"></div>
   </div>
+  <p class="meter-label">Te laag ← | → Te hoog</p>
 
-  <div class="note-display">
-    <span id="note">--</span>
-    <span id="cents">0</span> cents
+  <div class="readouts">
+    <div class="note">
+      <span id="note">—</span>
+      <span class="octave" id="octave"></span>
+    </div>
+    <div class="freq-cents">
+      <span id="freq">0.0 Hz</span> • <span id="cents">—</span>
+    </div>
   </div>
 
-  <button id="startBtn">🎤 Start Tuner</button>
+  <button id="toggleBtn">Luisteren</button>
+  <p id="status">Klaar.</p>
 
-  <script src="script.js"></script>
+  <script src="script.js?v=2"></script>
 </body>
 </html>

@@ -1,88 +1,197 @@
-const startBtn = document.getElementById('startBtn');
-const noteElem = document.getElementById('note');
-const centsElem = document.getElementById('cents');
-const meter = document.querySelector('.meter');
-const needle = document.querySelector('.needle');
+(() => {
+  // DOM
+  const btn = document.getElementById('toggleBtn');
+  const noteEl = document.getElementById('note');
+  const octaveEl = document.getElementById('octave');
+  const freqEl = document.getElementById('freq');
+  const centsEl = document.getElementById('cents');
+  const meterEl = document.getElementById('meter');
+  const needleEl = document.getElementById('needle');
+  const statusEl = document.getElementById('status');
 
-let audioContext, analyser, buffer, source;
-let smoothing = 0.2; // voor rustige naaldbeweging
-let lastAngle = 0;
+  // Audio state
+  let ctx = null, analyser = null, source = null, stream = null, rafId = null;
+  let timeBuf = null;
+  let running = false;
 
-const noteStrings = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  // UI smoothing and hold
+  let smoothAngle = 0;          // degrees
+  const angleSmoothing = 0.22;  // EMA factor for needle
+  const centerReturn = 0.10;    // when no signal, ease to center
+  const holdTime = 450;         // ms keep last note text visible
+  let lastNoteAt = 0;
 
-startBtn.addEventListener('click', async () => {
-  audioContext = new (window.AudioContext || window.webkitAudioContext)();
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  source = audioContext.createMediaStreamSource(stream);
-  analyser = audioContext.createAnalyser();
-  analyser.fftSize = 2048;
-  buffer = new Float32Array(analyser.fftSize);
-  source.connect(analyser);
-  updatePitch();
-});
+  // Detection thresholds and limits
+  const MIN_HZ = 60;
+  const MAX_HZ = 1000;
+  const MIN_RMS = 0.008;        // below this: treat as no signal
+  const MIN_CORR = 0.86;        // normalized autocorr threshold
 
-function updatePitch() {
-  analyser.getFloatTimeDomainData(buffer);
-  const pitch = autoCorrelate(buffer, audioContext.sampleRate);
-  if (pitch !== -1) {
-    const note = Math.round(12 * (Math.log(pitch / 440) / Math.log(2)) + 69);
-    const noteName = noteStrings[note % 12];
-    const cents = Math.floor(1200 * Math.log(pitch / freqFromNoteNumber(note)) / Math.log(2));
+  const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 
-    noteElem.textContent = noteName;
-    centsElem.textContent = cents;
+  btn.addEventListener('click', () => running ? stop() : start());
 
-    let angle = (cents / 50) * 45;
-    angle = lastAngle + (angle - lastAngle) * smoothing;
-    lastAngle = angle;
-    needle.style.transform = `rotate(${angle}deg)`;
+  async function start() {
+    try {
+      if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+      if (ctx.state === 'suspended') await ctx.resume();
 
-    meter.classList.remove('good', 'warn', 'bad');
-    if (Math.abs(cents) < 5) meter.classList.add('good');
-    else if (Math.abs(cents) < 15) meter.classList.add('warn');
-    else meter.classList.add('bad');
-  }
-  requestAnimationFrame(updatePitch);
-}
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+      });
+      source = ctx.createMediaStreamSource(stream);
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      analyser.minDecibels = -90;
+      analyser.maxDecibels = -10;
+      analyser.smoothingTimeConstant = 0.0;
 
-function freqFromNoteNumber(note) {
-  return 440 * Math.pow(2, (note - 69) / 12);
-}
+      source.connect(analyser);
+      timeBuf = new Float32Array(analyser.fftSize);
 
-function autoCorrelate(buf, sampleRate) {
-  let SIZE = buf.length;
-  let rms = 0;
-  for (let i = 0; i < SIZE; i++) {
-    let val = buf[i];
-    rms += val * val;
-  }
-  rms = Math.sqrt(rms / SIZE);
-  if (rms < 0.01) return -1;
+      running = true;
+      btn.textContent = 'Stoppen';
+      btn.classList.add('stop');
+      statusEl.textContent = 'Luisteren…';
 
-  let r1 = 0, r2 = SIZE - 1, thres = 0.2;
-  for (let i = 0; i < SIZE / 2; i++) {
-    if (Math.abs(buf[i]) < thres) { r1 = i; break; }
-  }
-  for (let i = 1; i < SIZE / 2; i++) {
-    if (Math.abs(buf[SIZE - i]) < thres) { r2 = SIZE - i; break; }
-  }
-
-  buf = buf.slice(r1, r2);
-  SIZE = buf.length;
-
-  let c = new Array(SIZE).fill(0);
-  for (let i = 0; i < SIZE; i++) {
-    for (let j = 0; j < SIZE - i; j++) {
-      c[i] = c[i] + buf[j] * buf[j + i];
+      loop();
+    } catch (err) {
+      statusEl.textContent = 'Microfoon niet beschikbaar: ' + err.message;
+      stop(true);
     }
   }
 
-  let d = 0; while (c[d] > c[d + 1]) d++;
-  let maxval = -1, maxpos = -1;
-  for (let i = d; i < SIZE; i++) {
-    if (c[i] > maxval) { maxval = c[i]; maxpos = i; }
-  }
-  let T0 = maxpos;
+  function stop(error = false) {
+    running = false;
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = null;
 
-  return sampleRate / T0;
-}
+    if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+    if (ctx && ctx.state !== 'closed') { /* keep ctx for resume */ }
+    source = analyser = null;
+
+    btn.textContent = 'Luisteren';
+    btn.classList.remove('stop');
+    statusEl.textContent = error ? 'Gestopt met fout.' : 'Gestopt.';
+
+    // Reset visuals
+    meterEl.classList.remove('good', 'warn', 'bad');
+    centsEl.textContent = '—';
+    freqEl.textContent = '0.0 Hz';
+    // ease needle to center
+    smoothAngle = 0;
+    needleEl.style.transform = 'rotate(0deg)';
+  }
+
+  function loop() {
+    rafId = requestAnimationFrame(loop);
+    if (!analyser) return;
+
+    analyser.getFloatTimeDomainData(timeBuf);
+
+    const det = detectPitch(timeBuf, ctx.sampleRate, MIN_HZ, MAX_HZ);
+    if (det) {
+      const { freq, corr } = det;
+
+      // Compute nearest note and cents
+      const midi = Math.round(69 + 12 * Math.log2(freq / 440));
+      const name = NOTE_NAMES[(midi % 12 + 12) % 12];
+      const octave = Math.floor(midi / 12) - 1;
+      const targetFreq = 440 * Math.pow(2, (midi - 69) / 12);
+      const cents = 1200 * Math.log2(freq / targetFreq);
+
+      // Readouts
+      noteEl.textContent = name;
+      octaveEl.textContent = octave;
+      freqEl.textContent = `${freq.toFixed(1)} Hz`;
+      centsEl.textContent = `${cents >= 0 ? '+' : ''}${cents.toFixed(1)}¢`;
+      lastNoteAt = performance.now();
+
+      // Meter classes
+      meterEl.classList.remove('good', 'warn', 'bad');
+      const abs = Math.abs(cents);
+      if (abs <= 5) meterEl.classList.add('good');
+      else if (abs <= 15) meterEl.classList.add('warn');
+      else meterEl.classList.add('bad');
+
+      // Needle smoothing
+      const limited = Math.max(-50, Math.min(50, cents));
+      const targetAngle = (limited / 50) * 45;
+      smoothAngle += (targetAngle - smoothAngle) * angleSmoothing;
+      needleEl.style.transform = `rotate(${smoothAngle.toFixed(2)}deg)`;
+
+      statusEl.textContent = corr >= 0.94 ? 'Stabiel signaal' :
+                             corr >= 0.90 ? 'Redelijk stabiel' :
+                                            'Zoek stabielere toon…';
+    } else {
+      // No reliable pitch → keep last note briefly, then fade
+      if (performance.now() - lastNoteAt > holdTime) {
+        noteEl.textContent = '—';
+        octaveEl.textContent = '';
+        centsEl.textContent = '—';
+        freqEl.textContent = '0.0 Hz';
+        meterEl.classList.remove('good', 'warn', 'bad');
+      }
+      // Return needle gently toward center
+      smoothAngle += (0 - smoothAngle) * centerReturn;
+      needleEl.style.transform = `rotate(${smoothAngle.toFixed(2)}deg)`;
+      statusEl.textContent = 'Geen stabiel signaal…';
+    }
+  }
+
+  // Normalized autocorrelation with parabolic interpolation
+  function detectPitch(timeData, sampleRate, minHz, maxHz) {
+    // RMS check
+    let rms = 0, mean = 0;
+    for (let i = 0; i < timeData.length; i++) mean += timeData[i];
+    mean /= timeData.length;
+    for (let i = 0; i < timeData.length; i++) {
+      const v = timeData[i] - mean;
+      rms += v * v;
+    }
+    rms = Math.sqrt(rms / timeData.length);
+    if (rms < MIN_RMS) return null;
+
+    const minLag = Math.floor(sampleRate / maxHz);
+    const maxLag = Math.floor(sampleRate / minHz);
+
+    let bestLag = -1, bestCorr = 0;
+
+    // Scan lags
+    for (let lag = minLag; lag <= maxLag; lag++) {
+      let num = 0, den1 = 0, den2 = 0;
+      for (let i = 0; i < timeData.length - lag; i++) {
+        const x = timeData[i] - mean;
+        const y = timeData[i + lag] - mean;
+        num += x * y;
+        den1 += x * x;
+        den2 += y * y;
+      }
+      const corr = num / Math.sqrt((den1 * den2) + 1e-12);
+      if (corr > bestCorr) { bestCorr = corr; bestLag = lag; }
+    }
+
+    if (bestLag < 0 || bestCorr < MIN_CORR) return null;
+
+    // Parabolic interpolation around bestLag
+    const c0 = correlationAt(timeData, bestLag - 1, mean);
+    const c1 = correlationAt(timeData, bestLag, mean);
+    const c2 = correlationAt(timeData, bestLag + 1, mean);
+    const denom = (2 * c1 - c2 - c0);
+    const shift = denom !== 0 ? (c2 - c0) / (2 * denom) : 0;
+    const refinedLag = bestLag + (isFinite(shift) ? shift : 0);
+
+    const freq = sampleRate / refinedLag;
+    return { freq, corr: bestCorr };
+  }
+
+  function correlationAt(timeData, lag, mean) {
+    if (lag < 1 || lag >= timeData.length) return -1;
+    let num = 0, den1 = 0, den2 = 0;
+    for (let i = 0; i < timeData.length - lag; i++) {
+      const x = timeData[i] - mean, y = timeData[i + lag] - mean;
+      num += x * y; den1 += x * x; den2 += y * y;
+    }
+    return num / Math.sqrt((den1 * den2) + 1e-12);
+  }
+})();
