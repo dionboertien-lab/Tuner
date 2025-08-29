@@ -1,109 +1,84 @@
-document.addEventListener('DOMContentLoaded', () => {
-  let audioContext;
-  let analyser;
-  let dataArray;
-  let needle;
-  let noteDisplay;
-  let meter;
+const startBtn = document.getElementById("startBtn");
+const noteDisplay = document.getElementById("noteDisplay");
+const frequencyDisplay = document.getElementById("frequencyDisplay");
+const tuningIndicator = document.getElementById("tuningIndicator");
 
-  let lastNote = '';
-  let lastNoteTime = 0;
-  const holdTime = 500; // ms dat de noot blijft staan
-  let smoothAngle = 0;
-  const smoothing = 0.2; // 0 = geen smoothing, 1 = extreem traag
+let audioContext;
+let analyser;
+let bufferLength;
+let dataArray;
 
-  // Elementen ophalen
-  needle = document.querySelector('.needle');
-  noteDisplay = document.getElementById('note');
-  meter = document.querySelector('.meter');
+const noteStrings = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
-  const startBtn = document.getElementById('startBtn');
-  if (!startBtn) {
-    console.error('Startknop niet gevonden!');
-    return;
-  }
-
-  startBtn.addEventListener('click', startTuner);
-
-  function startTuner() {
-    console.log('Luisterknop geklikt');
-
-    // AudioContext aanmaken of hervatten
-    if (!audioContext) {
-      audioContext = new (window.AudioContext || window.webkitAudioContext)();
+function autoCorrelate(buf, sampleRate) {
+    let SIZE = buf.length;
+    let rms = 0;
+    for (let i = 0; i < SIZE; i++) {
+        let val = buf[i] / 128 - 1;
+        rms += val * val;
     }
-    if (audioContext.state === 'suspended') {
-      audioContext.resume();
+    rms = Math.sqrt(rms / SIZE);
+    if (rms < 0.01) return -1;
+
+    let r1 = 0, r2 = SIZE - 1, thres = 0.2;
+    for (let i = 0; i < SIZE / 2; i++) {
+        if (Math.abs(buf[i] - 128) > thres) { r1 = i; break; }
+    }
+    for (let i = 1; i < SIZE / 2; i++) {
+        if (Math.abs(buf[SIZE - i] - 128) > thres) { r2 = SIZE - i; break; }
     }
 
-    navigator.mediaDevices.getUserMedia({ audio: true })
-      .then(stream => {
-        analyser = audioContext.createAnalyser();
-        const source = audioContext.createMediaStreamSource(stream);
-        source.connect(analyser);
-        analyser.fftSize = 2048;
-        dataArray = new Float32Array(analyser.fftSize);
-        update();
-      })
-      .catch(err => {
-        console.error('Microfoon toegang geweigerd of fout:', err);
-      });
-  }
+    buf = buf.slice(r1, r2);
+    SIZE = buf.length;
 
-  function update() {
-    requestAnimationFrame(update);
-    analyser.getFloatTimeDomainData(dataArray);
-    const pitch = detectPitch(dataArray, audioContext.sampleRate);
-    if (pitch) {
-      const note = frequencyToNoteName(pitch);
-      const cents = centsOffFromPitch(pitch, note);
-
-      // smoothing van de naald
-      const targetAngle = centsToAngle(cents);
-      smoothAngle += (targetAngle - smoothAngle) * smoothing;
-      needle.style.transform = `rotate(${smoothAngle}deg)`;
-
-      // kleurfeedback
-      if (Math.abs(cents) < 5) {
-        meter.className = 'meter good';
-      } else if (Math.abs(cents) < 15) {
-        meter.className = 'meter warn';
-      } else {
-        meter.className = 'meter bad';
-      }
-
-      // toon vasthouden
-      if (note !== lastNote) {
-        lastNote = note;
-        lastNoteTime = performance.now();
-        noteDisplay.textContent = note;
-      } else {
-        lastNoteTime = performance.now();
-      }
-    } else {
-      // geen pitch gedetecteerd → check of hold time nog loopt
-      if (performance.now() - lastNoteTime > holdTime) {
-        noteDisplay.textContent = '';
-        lastNote = '';
-      }
+    let c = new Array(SIZE).fill(0);
+    for (let i = 0; i < SIZE; i++) {
+        for (let j = 0; j < SIZE - i; j++) {
+            c[i] = c[i] + buf[j] * buf[j + i];
+        }
     }
-  }
 
-  // Hulpfuncties (moet je zelf invullen of hergebruiken uit je vorige code)
-  function detectPitch(buffer, sampleRate) {
-    // pitch detection algoritme (autocorrelatie of YIN)
-  }
+    let d = 0; while (c[d] > c[d + 1]) d++;
+    let maxval = -1, maxpos = -1;
+    for (let i = d; i < SIZE; i++) {
+        if (c[i] > maxval) { maxval = c[i]; maxpos = i; }
+    }
+    let T0 = maxpos;
 
-  function frequencyToNoteName(freq) {
-    // freq → nootnaam (bijv. A4, C#3)
-  }
+    return sampleRate / T0;
+}
 
-  function centsOffFromPitch(freq, note) {
-    // verschil in cents t.o.v. ideale frequentie van noot
-  }
+function noteFromPitch(frequency) {
+    let noteNum = 12 * (Math.log(frequency / 440) / Math.log(2));
+    return Math.round(noteNum) + 69;
+}
 
-  function centsToAngle(cents) {
-    // bijv. -50 cents = -45°, +50 cents = +45°
-    return (cents / 50) * 45;
-  }
+function updateTuner() {
+    requestAnimationFrame(updateTuner);
+    analyser.getByteTimeDomainData(dataArray);
+    let pitch = autoCorrelate(dataArray, audioContext.sampleRate);
+    if (pitch !== -1) {
+        frequencyDisplay.textContent = pitch.toFixed(1) + " Hz";
+        let note = noteFromPitch(pitch);
+        let noteName = noteStrings[note % 12];
+        noteDisplay.textContent = noteName;
+
+        let targetFreq = 440 * Math.pow(2, (note - 69) / 12);
+        let diff = pitch - targetFreq;
+        let percent = Math.min(Math.abs(diff) / targetFreq * 100, 100);
+        tuningIndicator.style.width = (100 - percent) + "%";
+        tuningIndicator.style.background = Math.abs(diff) < 1 ? "limegreen" : "red";
+    }
+}
+
+startBtn.addEventListener("click", async () => {
+    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const source = audioContext.createMediaStreamSource(stream);
+    analyser = audioContext.createAnalyser();
+    analyser.fftSize = 2048;
+    bufferLength = analyser.fftSize;
+    dataArray = new Uint8Array(bufferLength);
+    source.connect(analyser);
+    updateTuner();
 });
