@@ -16,16 +16,16 @@
 
   // UI smoothing and hold
   let smoothAngle = 0;          // degrees
-  const angleSmoothing = 0.22;  // EMA factor for needle
+  const angleSmoothing = 0.08;  // EMA factor for needle
   const centerReturn = 0.10;    // when no signal, ease to center
-  const holdTime = 450;         // ms keep last note text visible
+  const holdTime = 900;         // ms keep last note text visible
   let lastNoteAt = 0;
 
   // Detection thresholds and limits
   const MIN_HZ = 60;
   const MAX_HZ = 1000;
   const MIN_RMS = 0.008;        // below this: treat as no signal
-  const MIN_CORR = 0.86;        // normalized autocorr threshold
+  const MIN_CORR = 0.9;        // normalized autocorr threshold
 
   const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 
