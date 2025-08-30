@@ -20,7 +20,13 @@
   const centerReturn = 0.10;    // when no signal, ease to center
   const holdTime = 900;         // ms keep last note text visible
   let lastNoteAt = 0;
-
+  // Smoothing voor frequentie en cents
+  let smoothFreq = 0;
+  let smoothCents = 0;
+  const freqSmoothing = 0.2;
+  const centsSmoothing = 0.2;
+  const freqThreshold = 0.5;   // Hz
+  const centsThreshold = 1.0;  // ¢
   // Detection thresholds and limits
   const MIN_HZ = 60;
   const MAX_HZ = 1000;
@@ -103,8 +109,19 @@
       // Readouts
       noteEl.textContent = name;
       octaveEl.textContent = octave;
-      freqEl.textContent = `${freq.toFixed(1)} Hz`;
-      centsEl.textContent = `${cents >= 0 ? '+' : ''}${cents.toFixed(1)}¢`;
+      // Smoothing + threshold voor frequentie
+    if (Math.abs(freq - smoothFreq) > freqThreshold) {
+      smoothFreq += (freq - smoothFreq) * freqSmoothing;
+    }
+    
+    // Smoothing + threshold voor cents
+    if (Math.abs(cents - smoothCents) > centsThreshold) {
+      smoothCents += (cents - smoothCents) * centsSmoothing;
+    }
+    
+    // Geüpdatete readouts
+    freqEl.textContent = `${smoothFreq.toFixed(1)} Hz`;
+    centsEl.textContent = `${smoothCents >= 0 ? '+' : ''}${smoothCents.toFixed(1)}¢`;
       lastNoteAt = performance.now();
 
       // Meter classes
